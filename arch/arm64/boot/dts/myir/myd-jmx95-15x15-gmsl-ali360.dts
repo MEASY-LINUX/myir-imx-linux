@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/* MY-GMSL adapter with ALI360-YH camera modules. */
+
+#include "myd-jmx95-15x15.dts"
+#include "myd-jmx95-15x15-dsi-lt9611.dtsi"
+#include "myd-jmx95-15x15-lvds070c-lvds1-panel.dtsi"
+
+/ {
+	gmsl_xvclk: clock-gmsl {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+	};
+
+	gmsl_csi_vdd: regulator-csi {
+		compatible = "regulator-fixed";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_gmsl_csi_power>;
+		regulator-name = "VDD_CSI";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&gpio5 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+	};
+
+	/* The adapter's external 12 V input feeds its VDD_11V PoC rail. */
+	gmsl_vdd_11v: regulator-gmsl-11v {
+		compatible = "regulator-fixed";
+		regulator-name = "MY-GMSL VDD_11V";
+		regulator-always-on;
+	};
+
+	gmsl_vdd_3v3: regulator-gmsl-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "MY-GMSL VDD_3V3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&gmsl_vdd_11v>;
+	};
+
+	gmsl_vdd_1v8: regulator-gmsl-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "MY-GMSL VDD_1V8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&gmsl_vdd_3v3>;
+	};
+
+	gmsl_vdd_1v2: regulator-gmsl-1v2 {
+		compatible = "regulator-fixed";
+		regulator-name = "MY-GMSL VDD_1V2";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		vin-supply = <&gmsl_vdd_3v3>;
+	};
+};
+
+&lpi2c3 {
+	gmsl_gpio: gpio@20 {
+		compatible = "nxp,pca9555";
+		reg = <0x20>;
+		vcc-supply = <&gmsl_vdd_3v3>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	regulator@28 {
+		compatible = "maxim,max20087";
+		reg = <0x28>;
+		in-supply = <&gmsl_vdd_11v>;
+		vdd-supply = <&gmsl_vdd_3v3>;
+		enable-gpios = <&gmsl_gpio 0 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			OUT1 {
+				regulator-name = "MY-GMSL PoC A";
+				regulator-boot-on;
+				regulator-always-on;
+			};
+
+			OUT2 {
+				regulator-name = "MY-GMSL PoC B";
+				regulator-boot-on;
+				regulator-always-on;
+			};
+
+			OUT3 {
+				regulator-name = "MY-GMSL PoC C";
+				regulator-boot-on;
+				regulator-always-on;
+			};
+
+			OUT4 {
+				regulator-name = "MY-GMSL PoC D";
+				regulator-boot-on;
+				regulator-always-on;
+			};
+		};
+	};
+
+	max96722@6b {
+		compatible = "maxim,max96722";
+		reg = <0x6b>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_gmsl_reset>;
+		clocks = <&gmsl_xvclk>;
+		clock-names = "xvclk";
+		avdd-supply = <&gmsl_vdd_1v8>;
+		dovdd-supply = <&gmsl_vdd_1v8>;
+		dvdd-supply = <&gmsl_vdd_1v2>;
+		reset-gpios = <&gpio5 8 GPIO_ACTIVE_LOW>;
+		lock-gpios = <&gmsl_gpio 1 GPIO_ACTIVE_HIGH>;
+		/* Enable GMSL2 on all four links. */
+		link-mask = <0xff>;
+		ser-i2c-addr = <0x40>;
+		frame-sync-period = <30>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@4 {
+				reg = <4>;
+
+				gmsl_csi_out: endpoint {
+					remote-endpoint = <&gmsl_csi_in>;
+					clock-lanes = <0>;
+					data-lanes = <1 2 3 4>;
+				};
+			};
+		};
+	};
+};
+
+&dphy_rx {
+	status = "okay";
+};
+
+/* The carrier's CSI1 connector is wired to the SoC's CSI0. */
+&mipi_csi0 {
+	status = "okay";
+	virtual-channel;
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			gmsl_csi_in: endpoint {
+				remote-endpoint = <&gmsl_csi_out>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			gmsl_csi_to_formatter: endpoint {
+				remote-endpoint = <&gmsl_formatter_in>;
+			};
+		};
+	};
+};
+
+&csi_pixel_formatter_0 {
+	status = "okay";
+
+	ports {
+		port@0 {
+			gmsl_formatter_in: endpoint {
+				remote-endpoint = <&gmsl_csi_to_formatter>;
+			};
+		};
+
+		port@1 {
+			gmsl_formatter_out: endpoint {
+				remote-endpoint = <&gmsl_isi_in>;
+			};
+		};
+	};
+};
+
+&isi {
+	status = "okay";
+
+	ports {
+		port@2 {
+			gmsl_isi_in: endpoint {
+				remote-endpoint = <&gmsl_formatter_out>;
+			};
+		};
+	};
+};
+
+&scmi_iomuxc {
+	pinctrl_gmsl_csi_power: gmslcsipowergrp {
+		fsl,pins = <
+			IMX95_PAD_XSPI1_DATA2__GPIO5_IO_BIT2	0x31e
+		>;
+	};
+
+	pinctrl_gmsl_reset: gmslresetgrp {
+		fsl,pins = <
+			IMX95_PAD_XSPI1_DQS__GPIO5_IO_BIT8	0x31e
+		>;
+	};
+};
