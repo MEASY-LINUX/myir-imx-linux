@@ -3,9 +3,9 @@
  * Copyright 2026 MYIR
  */
 
-#include "../freescale/imx95-clock.h"
+#include "imx95-clock.h"
 #include <dt-bindings/gpio/gpio.h>
-#include "../freescale/imx95-pinfunc.h"
+#include "imx95-pinfunc.h"
 
 / {
 	backlight_dsi: backlight-dsi {
@@ -79,7 +79,8 @@
 			  <&scmi_clk IMX95_CLK_VIDEOPLL1_VCO>,
 			  <&scmi_clk IMX95_CLK_VIDEOPLL1>;
 	assigned-clock-parents = <&scmi_clk IMX95_CLK_VIDEOPLL1>;
-	assigned-clock-rates = <0>, <4008000000>, <445333334>;
+	/* Video PLL output divided by 3 gives the panel's 160 MHz pixel clock. */
+	assigned-clock-rates = <0>, <3840000000>, <480000000>;
 };
 
 &mipi_dsi {

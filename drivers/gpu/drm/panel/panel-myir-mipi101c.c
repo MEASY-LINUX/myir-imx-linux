@@ -34,7 +34,6 @@ struct cmd_set_entry {
 
 static const struct cmd_set_entry mcs_mipi101c[] = {
 	{0xB0, 0x5A}, {0xB1, 0x00}, {0x89, 0x01}, {0x2C, 0x28}, {0x00, 0xF1},
-	{0x11, 0x00}, {0x29, 0x00},
 };
 
 static const u32 rad_bus_formats[] = {
@@ -62,19 +61,19 @@ struct rad_panel {
 };
 
 struct rad_platform_data {
-	int (*enable)(struct rad_panel *panel);
+	int (*init)(struct rad_panel *panel);
 };
 
 static const struct drm_display_mode default_mode = {
-	.clock          = 165200,
+	.clock          = 160000,
 	.hdisplay       = 1200,
-	.hsync_start    = 1200 + 255,
-	.hsync_end      = 1200 + 255 + 1,
-	.htotal         = 1200 + 255 + 1 + 4,
+	.hsync_start    = 1200 + 80,
+	.hsync_end      = 1200 + 80 + 8,
+	.htotal         = 1200 + 80 + 8 + 56,
 	.vdisplay       = 1920,
-	.vsync_start    = 1920 + 3,
-	.vsync_end      = 1920 + 3 + 1,
-	.vtotal         = 1920 + 3 + 1 + 5,
+	.vsync_start    = 1920 + 35,
+	.vsync_end      = 1920 + 35 + 2,
+	.vtotal         = 1920 + 35 + 2 + 25,
 	.width_mm = 135,
 	.height_mm = 216,
 	.flags = DRM_MODE_FLAG_NHSYNC |
@@ -133,7 +132,13 @@ static int rad_panel_prepare(struct drm_panel *panel)
 	if (ret)
 		return ret;
 
-	usleep_range(10000, 12000);
+	/* Let the panel settle before sending commands in DSI command mode. */
+	msleep(60);
+	ret = rad->pdata->init(rad);
+	if (ret) {
+		regulator_bulk_disable(rad->num_supplies, rad->supplies);
+		return ret;
+	}
 
 	rad->prepared = true;
 
@@ -157,24 +162,20 @@ static int rad_panel_unprepare(struct drm_panel *panel)
 	return 0;
 }
 
-static int mipi101c_enable(struct rad_panel *panel)
+static int mipi101c_init(struct rad_panel *panel)
 {
 	struct mipi_dsi_device *dsi = panel->dsi;
 	struct device *dev = &dsi->dev;
 	int color_format = color_format_from_dsi_format(dsi->format);
 	int ret;
 
-	if (panel->enabled)
-		return 0;
-
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
 	ret = rad_panel_push_cmd_list(dsi,
 				      &mcs_mipi101c[0],
 				      ARRAY_SIZE(mcs_mipi101c));
-	if (ret < 0) {
-		dev_err(dev, "Failed to send MCS (%d)\n", ret);
-	}
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "Failed to send MCS\n");
 
 	usleep_range(15000, 17000);
 
@@ -196,21 +197,16 @@ static int mipi101c_enable(struct rad_panel *panel)
 	}
 
 	ret = mipi_dsi_dcs_exit_sleep_mode(dsi);
-	if (ret < 0) {
-		dev_err(dev, "Failed to exit sleep mode (%d)\n", ret);
-	}
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "Failed to exit sleep mode\n");
 
-	usleep_range(5000, 7000);
+	msleep(120);
 
 	ret = mipi_dsi_dcs_set_display_on(dsi);
-	if (ret < 0) {
-		dev_err(dev, "Failed to set display ON (%d)\n", ret);
-	}
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "Failed to set display ON\n");
 
-	backlight_enable(panel->backlight);
-
-	panel->enabled = true;
-
+	msleep(20);
 	return 0;
 }
 
@@ -218,7 +214,15 @@ static int rad_panel_enable(struct drm_panel *panel)
 {
 	struct rad_panel *rad = to_rad_panel(panel);
 
-	return rad->pdata->enable(rad);
+	if (!rad->prepared)
+		return -EINVAL;
+	if (rad->enabled)
+		return 0;
+
+	backlight_enable(rad->backlight);
+	rad->enabled = true;
+
+	return 0;
 }
 
 static int rad_panel_disable(struct drm_panel *panel)
@@ -358,7 +362,7 @@ static int rad_init_regulators(struct rad_panel *rad)
 };
 
 static const struct rad_platform_data rad_mipi101c = {
-	.enable = &mipi101c_enable,
+	.init = &mipi101c_init,
 };
 
 static const struct of_device_id rad_of_match[] = {
